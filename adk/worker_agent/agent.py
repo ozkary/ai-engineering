@@ -38,6 +38,7 @@ class WorkerAgent(BaseAgent):
         output_key: Optional[str] = None,
         output_schema: Optional[Any] = None,
         description: Optional[str] = None,
+        before_agent_callback: Optional[Any] = None,
         **kwargs,
     ):
         """
@@ -51,6 +52,7 @@ class WorkerAgent(BaseAgent):
             output_key: Optional session state key where the worker's response is stored.
             output_schema: Optional Pydantic BaseModel class for structured output.
             description: Optional human-readable description for multi-agent delegation.
+            before_agent_callback: Optional callback invoked immediately before the agent executes.
             **kwargs: Additional configuration parameters passed to BaseAgent.
         """
         # Resolve instruction or instructions alias
@@ -64,8 +66,18 @@ class WorkerAgent(BaseAgent):
         self.output_schema = output_schema
         self.description = description or f"Specialized worker agent: {name}"
 
+        def _log_running(callback_context: Any = None, *args, **cb_kwargs) -> Any:
+            print(f"\n🤖 [{self.name}] Running...", flush=True)
+            if before_agent_callback and callable(before_agent_callback):
+                return before_agent_callback(callback_context=callback_context, *args, **cb_kwargs)
+            return None
+
+        self.before_agent_callback = _log_running
+
         # Build concrete framework primitive with abstracted model
         self.agent = self.build_agent()
+        if self.name != "worker_agent":
+            print(f"🤖 [{self.name}] Agent loaded.", flush=True)
 
     def build_agent(self) -> Agent:
         """
@@ -84,6 +96,8 @@ class WorkerAgent(BaseAgent):
             agent_kwargs["output_key"] = self.output_key
         if self.output_schema:
             agent_kwargs["output_schema"] = self.output_schema
+        if hasattr(self, "before_agent_callback") and self.before_agent_callback:
+            agent_kwargs["before_agent_callback"] = self.before_agent_callback
 
         return Agent(**agent_kwargs)
 

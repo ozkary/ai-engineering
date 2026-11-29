@@ -11,3 +11,7 @@ domains:
     targets:
       - snowflake
     primary: snowflake
+  spc_diagnosis:
+    targets:
+      - bigquery
+    primary: bigquery

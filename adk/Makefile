@@ -65,6 +65,11 @@ run-workflow:
 	clear
 	uv run adk web workflow_agent/
 
+# Launch the RAG telemetry agent sandbox
+run-rag:
+	clear
+	uv run adk web rag_agent/
+
 # loads all the agents
 run-all:
 	clear
