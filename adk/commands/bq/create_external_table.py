@@ -39,7 +39,8 @@ class BigQueryTableStrategy(WarehouseTableStrategy):
         **kwargs,
     ) -> str:
         columns = proposal.get("columns", [])
-        file_format = proposal.get("format", "CSV").upper()
+        raw_format = proposal.get("format", "CSV").upper()
+        file_format = "JSON" if raw_format in ("JSON", "JSONL", "NEWLINE_DELIMITED_JSON") else raw_format
         skip_leading_rows = proposal.get("skip_leading_rows", 1)
 
         column_lines = []
@@ -53,6 +54,7 @@ class BigQueryTableStrategy(WarehouseTableStrategy):
             column_lines.append(f"  `{col_name}` {col_type}{not_null}{options_part}")
 
         columns_block = ",\n".join(column_lines)
+        skip_rows_clause = f",\n  skip_leading_rows = {skip_leading_rows}" if file_format == "CSV" else ""
 
         ddl = f"""CREATE OR REPLACE EXTERNAL TABLE `{project_id}.{dataset_id}.{table_name}`
 (
@@ -60,8 +62,7 @@ class BigQueryTableStrategy(WarehouseTableStrategy):
 )
 OPTIONS (
   format = '{file_format}',
-  uris = ['{gcs_uri}'],
-  skip_leading_rows = {skip_leading_rows}
+  uris = ['{gcs_uri}']{skip_rows_clause}
 );"""
         return ddl
 
@@ -75,6 +76,8 @@ OPTIONS (
         **kwargs,
     ) -> Dict[str, Any]:
         proj = project_id or os.getenv("GOOGLE_CLOUD_PROJECT", "ozkary-de-101")
+        if not table_name:
+            table_name = proposal.get("target_table")
         if not table_name:
             domain = proposal.get("domain", "mta")
             version = proposal.get("detected_version", "v2")
