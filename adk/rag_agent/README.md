@@ -147,6 +147,8 @@ ORDER BY similarity_score DESC
 LIMIT 3;
 ```
 
+![Vector Search](ozkary-vector-search-nearest-neighbor.jpg)
+
 ### Query C: Sandboxed Stored Procedure Call
 Demonstrates how the agent invokes episodic memory through a bounded gateway:
 
