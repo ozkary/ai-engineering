@@ -25,7 +25,52 @@
 
 ---
 
-## 2. DevOps Seeding: GCS Data Lake (`fab/logs/`, `fab/clus/` & `fab/ops/`) & BigQuery 3-Tier DDL
+## 2. From Signature Vector to Feature Vector
+
+Cleanroom equipment emits raw time-series readings, while BigQuery episodic recall matches compact statistical representations. Both vectors are modeled on `TelemetryWindow` ([`rag_agent/models.py`](./models.py)) and transformed at runtime by `evaluate_spc_window` ([`rag_agent/telemetry_tools.py`](./telemetry_tools.py)):
+
+- **`signature_vector`**: The raw 10-minute rolling sequence of sensor readings emitted by the device (minimum 3 numeric points; e.g., 11 readings per window). Live telemetry payloads arrive with `signature_vector` populated and `feature_vector=None`.
+- **`feature_vector`**: A fixed 5-dimensional statistical summary vector `[mean, std_dev, min, max, tail_slope]` computed dynamically from `signature_vector` (each element rounded to 2 decimal places) and passed to `sp_query_incident_episodes` for cosine similarity search.
+
+### 5D Feature Extraction Breakdown
+
+Given a `signature_vector` of readings $x_0, x_1, \dots, x_{n-1}$ ($n \ge 3$):
+
+| Index | Feature | Formula | Diagnostic Signal Captured |
+| :---: | :--- | :--- | :--- |
+| **0** | `mean` | $\frac{1}{n}\sum_{i=0}^{n-1} x_i$ | Overall process baseline shift (e.g., pad wear $\sim 27.5$ vs. nominal $20.0$) |
+| **1** | `std_dev` | $\sqrt{\frac{1}{n-1}\sum_{i=0}^{n-1}(x_i - \bar{x})^2}$ | Signal volatility/spread (distinguishes oscillating drift from steady wear) |
+| **2** | `min` | $\min(x)$ | Sharp downward dips below $\text{LCL}=10.0$ (e.g., stage piezo backlash) |
+| **3** | `max` | $\max(x)$ | Upper spikes or runaway peaks above $\text{UCL}=30.0$ |
+| **4** | `tail_slope` | $\frac{x_{n-1} - x_{n-3}}{2.0}$ | Terminal 3-point escalation rate (separates active runaway drift from isolated spikes or flat plateaus) |
+
+### Worked Example
+
+For the live wafer stepper window (`window_id: 20261018154500`):
+
+```text
+signature_vector (11 raw readings):
+  [12.1, 22.9, 19.7, 11.3, 25.7, 23.6, 8.0, 12.1, 24.9, 28.7, 31.9]
+                    │
+                    ▼  evaluate_spc_window()
+feature_vector (5D statistical vector):
+  [20.08, 8.0, 8.0, 31.9, 3.5]
+   ▲      ▲    ▲    ▲     ▲
+   │      │    │    │     └── tail_slope = (31.9 - 24.9) / 2.0
+   │      │    │    └──────── max        = 31.9 (UCL breach > 30.0)
+   │      │    └───────────── min        = 8.0  (LCL breach < 10.0)
+   │      └────────────────── std_dev    = 8.0  (sample σ, n - 1)
+   └───────────────────────── mean       = 20.08
+```
+
+### Why Match on `feature_vector` Instead of Raw `signature_vector`?
+- **Fixed Dimensionality**: Compresses variable-length telemetry windows ($n \ge 3$) into a consistent 5-element `ARRAY<FLOAT64>` required by BigQuery's `ML.DISTANCE(..., 'COSINE')`.
+- **Shift Tolerance**: An isolated substrate defect spike at index 2 vs. index 5 produces nearly identical `feature_vector` coordinates even though raw element-wise vectors would diverge.
+- **Cluster Separability**: Preserves the physical cues (baseline level, variance, LCL dip, UCL peak, and terminal ramp) needed to separate **Substrate Defect**, **Calibration Drift**, **Pad Wear**, and **Operator Recipe Error**.
+
+---
+
+## 3. DevOps Seeding: GCS Data Lake (`fab/logs/`, `fab/clus/` & `fab/ops/`) & BigQuery 3-Tier DDL
 
 Seeding the historical telemetry logs (`rag_agent/data/fab_events.json` $\rightarrow$ `gs://.../fab/logs/*.json`), cluster bridge records (`rag_agent/data/fab_clusters.json` $\rightarrow$ `gs://.../fab/clus/*.json`), and SOP publications (`rag_agent/data/operation_publications.json` $\rightarrow$ `gs://.../fab/ops/*.json`) and provisioning the External Tables (`ext_*`), Typed Views (`vw_*`), and Stored Procedure (`sp_query_incident_episodes`) is handled by the DevOps script [`seed_datalake.sh`](./seed_datalake.sh):
 
@@ -35,7 +80,7 @@ Seeding the historical telemetry logs (`rag_agent/data/fab_events.json` $\righta
 
 ---
 
-## 3. Data Lake Architecture: External Tables & Typed Views
+## 4. Data Lake Architecture: External Tables & Typed Views
 
 The data platform follows a 3-tier architecture that decouples raw data lake storage from analytical consumers and autonomous agents:
 
@@ -94,7 +139,7 @@ The data platform follows a 3-tier architecture that decouples raw data lake sto
 
 ---
 
-## 4. Analytical Sample Queries
+## 5. Analytical Sample Queries
 
 Use these queries in the BigQuery Console to explore the data lake and run nearest-neighbor vector similarity analysis:
 
@@ -162,7 +207,7 @@ CALL `ozkary-de-101.fab_dev.sp_query_incident_episodes`(
 
 ---
 
-## 5. Running via ADK CLI & Web UI
+## 6. Running via ADK CLI & Web UI
 
 ```bash
 # Run standard wafer/eyepiece robot telemetry diagnosis (Matches Cluster B: SOP-CAL-204)
